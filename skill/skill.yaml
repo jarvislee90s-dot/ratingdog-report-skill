@@ -1,0 +1,4 @@
+name: ratingdog-report
+description: 从 ratingdog.cn 抓取公司YY评级信用分析数据，按产业/城投/金融三种模板重组文字分段，生成标准化的衡泰评级报告 Markdown 文件
+trigger: 用户提到 ratingdog、衡泰评级报告、YY评级报告抓取、导出评级报告
+args: "公司名 [输出目录]"
