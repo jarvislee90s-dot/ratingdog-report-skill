@@ -1,0 +1,368 @@
+#!/usr/bin/env python3
+"""format_report.py - 将 ratingdog JSON 格式化为衡泰评级报告 Markdown
+
+用法:
+    python format_report.py --json-file ".ratingdog_raw.json"
+
+输出:
+    - {公司名}-衡泰评级报告_{日期}.md  完整的标准化评级报告
+"""
+
+import re
+import argparse
+import json
+import os
+import sys
+
+
+# ============================================================
+# 工具函数
+# ============================================================
+
+def _remove_hash(text: str) -> str:
+    """去掉 # 分隔符，摘要句 + 正文合并为连续段落。"""
+    if not text:
+        return ""
+    return text.replace("#", "")
+
+
+def _unify_numbering(text: str) -> str:
+    """统一编号格式：1）2）/(1)(2)/（1）（2）→ （1）（2）"""
+    if not text:
+        return ""
+    # 半角括号 (1)(2) → （1）（2）
+    text = re.sub(r'\((\d+)\)', r'（\1）', text)
+    # 数字+半角括号 1）2） → （1）（2）
+    text = re.sub(r'(\d+)）', r'（\1）', text)
+    return text
+
+
+def _add_newlines_before_numbers(text: str) -> str:
+    """在每个（N）序号前插入换行，使子段独立成行。"""
+    if not text:
+        return ""
+    # 在（N）前加换行，但不影响第一个
+    text = re.sub(r'(?<=.)（(\d+)）', r'\n（\1）', text)
+    return text
+
+
+def _extract_bold_from_original(text: str) -> str:
+    """从原始 JSON 文本中提取加粗内容，返回分号分隔的字符串。
+    匹配 **...** 或 <b>...</b> 或 <strong>...</strong>。"""
+    if not text:
+        return ""
+    parts = []
+    for pattern in [r'\*\*(.+?)\*\*', r'<b>(.+?)</b>', r'<strong>(.+?)</strong>']:
+        matches = re.findall(pattern, text)
+        parts.extend(matches)
+    if not parts:
+        return ""
+    return "；".join(parts)
+
+
+def _append_holder(text: str, holder: str) -> str:
+    """在段落末尾追加第一大股东信息。"""
+    if not holder:
+        return text
+    if text.rstrip().endswith("。"):
+        text = text.rstrip()[:-1]
+        return text + f"，第一大股东为{holder}。"
+    return text + f"。第一大股东为{holder}"
+
+
+def _get_basic_type_content(basic_types: list, target_type: int) -> str:
+    """从 basicTypes 数组中按 basicType 编号提取 content。"""
+    for bt in basic_types:
+        if bt.get("basicType") == target_type:
+            return bt.get("content", "")
+    return ""
+
+
+# ============================================================
+# 城投专用正则（已通过 32 个样本验证）
+# ============================================================
+
+# 经营→财务分割点
+_RE_SPLIT_CW = re.compile(r'(?:。|）|\n)#?\s*财务')
+# 财务→总结分割点
+_RE_SPLIT_SUMMARY = re.compile(r'(?:。|\n)#?\s*(?:整体来看|总的来看|总体来看|综合来看|综上)')
+# 股东背景关键词
+_RE_SHAREHOLDER = re.compile(
+    r'(?:实控人|国资委|股东|控股|实际控制人|第一大股东)[^。]*[。]'
+)
+
+
+# ============================================================
+# 产业主体模板 (issuerType=1001)
+# ============================================================
+
+def _format_industry(detail: dict) -> str:
+    """产业主体 (issuerType=1001) 格式化。"""
+    issuer_name = detail.get("issuerName", "")
+    holder = detail.get("holder", "")
+    analysis = detail.get("_selectedAnalysis", {})
+    credit_analysis = analysis.get("creditAnalysis", "")
+    basic_types = analysis.get("basicTypes", [])
+
+    sections = []
+
+    # 1. 股东背景 (basicType=1002)
+    content = _get_basic_type_content(basic_types, 1002)
+    content = _remove_hash(content)
+    content = _append_holder(content, holder)
+    sections.append(f"【股东背景】\n{content}")
+
+    # 2. 所处行业 (basicType=1001)
+    content = _get_basic_type_content(basic_types, 1001)
+    content = _remove_hash(content)
+    sections.append(f"【所处行业】\n{content}")
+
+    # 3. 经营情况 (basicType=1003)
+    content = _get_basic_type_content(basic_types, 1003)
+    content = _remove_hash(content)
+    content = _unify_numbering(content)
+    content = _add_newlines_before_numbers(content)
+    sections.append(f"【经营情况】\n{content}")
+
+    # 4. 财务情况 (basicType=1004)
+    content = _get_basic_type_content(basic_types, 1004)
+    content = _remove_hash(content)
+    content = _unify_numbering(content)
+    content = _add_newlines_before_numbers(content)
+    sections.append(f"【财务情况】\n{content}")
+
+    # 5. 总结
+    content = _remove_hash(credit_analysis)
+    sections.append(f"【总结】\n{content}")
+
+    # 6. 重点关注 (basicType=1005)
+    content = _get_basic_type_content(basic_types, 1005)
+    content = _remove_hash(content)
+    content = _unify_numbering(content)
+    content = _add_newlines_before_numbers(content)
+    sections.append(f"【重点关注】\n{content}")
+
+    return f"{issuer_name}\n\n" + "\n\n".join(sections) + "\n"
+
+
+# ============================================================
+# 城投主体模板 (issuerType=1002)
+# ============================================================
+
+def _format_chengtou(detail: dict) -> str:
+    """城投主体 (issuerType=1002) 格式化。"""
+    issuer_name = detail.get("issuerName", "")
+    holder = detail.get("holder", "")
+    analysis = detail.get("_selectedAnalysis", {})
+    credit_analysis = analysis.get("creditAnalysis", "")
+
+    # 原始文本（用于加粗匹配）
+    original_ca = credit_analysis
+
+    # 1. 股东背景
+    bg_parts = _RE_SHAREHOLDER.findall(credit_analysis)
+    bg_text = "".join(bg_parts) if bg_parts else ""
+    bg_text = _remove_hash(bg_text)
+    bg_text = _append_holder(bg_text, holder)
+
+    # 2. 区域环境
+    regional = detail.get("ctExtendInfo", {}).get("regionalAnalysis", {}).get("regionalAnalysis", "")
+
+    # 3. 经营情况 — creditAnalysis 中去掉股东背景后、财务分割点之前
+    after_bg = credit_analysis
+    if bg_parts:
+        for part in bg_parts:
+            after_bg = after_bg.replace(part, "", 1)
+
+    jy_text = ""
+    cw_text = ""
+    summary_text = ""
+
+    # 找经营→财务分割点
+    cw_match = _RE_SPLIT_CW.search(after_bg)
+    if cw_match:
+        jy_text = after_bg[:cw_match.start()]
+        after_cw = after_bg[cw_match.start():]
+        after_cw = _RE_SPLIT_CW.sub("", after_cw, count=1)
+
+        # 找财务→总结分割点
+        summary_match = _RE_SPLIT_SUMMARY.search(after_cw)
+        if summary_match:
+            cw_text = after_cw[:summary_match.start()]
+            summary_text = after_cw[summary_match.start():]
+            summary_text = _RE_SPLIT_SUMMARY.sub("", summary_text, count=1)
+        else:
+            cw_text = after_cw
+    else:
+        jy_text = after_bg + "\n[需手动分割]"
+
+    jy_text = _remove_hash(jy_text)
+    jy_text = _unify_numbering(jy_text)
+    jy_text = _add_newlines_before_numbers(jy_text)
+
+    cw_text = _remove_hash(cw_text)
+    cw_text = _unify_numbering(cw_text)
+    cw_text = _add_newlines_before_numbers(cw_text)
+
+    summary_text = _remove_hash(summary_text)
+
+    # 4. 重点关注 — 从原始 JSON 匹配加粗文本
+    focus_parts = []
+    jy_original = original_ca[:original_ca.find("财务")] if "财务" in original_ca else original_ca
+    last_jy = jy_original[-300:] if len(jy_original) > 300 else jy_original
+    bold_jy = _extract_bold_from_original(last_jy)
+    if bold_jy:
+        focus_parts.append(f"（1）{bold_jy}")
+
+    cw_split_idx = original_ca.find("财务")
+    if cw_split_idx >= 0:
+        after_cw_orig = original_ca[cw_split_idx:]
+        last_cw = after_cw_orig[-300:] if len(after_cw_orig) > 300 else after_cw_orig
+        bold_cw = _extract_bold_from_original(last_cw)
+        if bold_cw:
+            idx = len(focus_parts) + 1
+            focus_parts.append(f"（{idx}）{bold_cw}")
+
+    focus_text = "\n".join(focus_parts) if focus_parts else ""
+
+    sections = [
+        f"【股东背景】\n{bg_text}",
+        f"【区域环境】\n{regional}",
+        f"【经营情况】\n{jy_text}",
+        f"【财务情况】\n{cw_text}",
+        f"【总结】\n{summary_text}",
+    ]
+    if focus_text:
+        sections.append(f"【重点关注】\n{focus_text}")
+
+    return f"{issuer_name}\n\n" + "\n\n".join(sections) + "\n"
+
+
+# ============================================================
+# 金融主体模板 (issuerType=1003)
+# ============================================================
+
+def _format_finance(detail: dict) -> str:
+    """金融主体 (issuerType=1003) 格式化。"""
+    issuer_name = detail.get("issuerName", "")
+    holder = detail.get("holder", "")
+    analysis = detail.get("_selectedAnalysis", {})
+    credit_analysis = analysis.get("creditAnalysis", "")
+    basic_types = analysis.get("basicTypes", [])
+
+    sections = []
+
+    # 1. 公司治理 (basicType=1006)
+    content = _get_basic_type_content(basic_types, 1006)
+    content = _remove_hash(content)
+    content = _append_holder(content, holder)
+    sections.append(f"【公司治理】\n{content}")
+
+    # 2. 经营情况 (basicType=1003)
+    content = _get_basic_type_content(basic_types, 1003)
+    content = _remove_hash(content)
+    content = _unify_numbering(content)
+    content = _add_newlines_before_numbers(content)
+    sections.append(f"【经营情况】\n{content}")
+
+    # 3. 财务情况 (basicType=1004)
+    content = _get_basic_type_content(basic_types, 1004)
+    content = _remove_hash(content)
+    content = _unify_numbering(content)
+    content = _add_newlines_before_numbers(content)
+    sections.append(f"【财务情况】\n{content}")
+
+    # 4. 监管指标 (basicType=1007)
+    content = _get_basic_type_content(basic_types, 1007)
+    content = _remove_hash(content)
+    content = _unify_numbering(content)
+    content = _add_newlines_before_numbers(content)
+    sections.append(f"【监管指标】\n{content}")
+
+    # 5. 总结
+    content = _remove_hash(credit_analysis)
+    sections.append(f"【总结】\n{content}")
+
+    # 6. 重点关注 — 从原始 JSON 全文匹配加粗文本
+    focus_parts = []
+    for bt in basic_types:
+        orig = bt.get("content", "")
+        bold = _extract_bold_from_original(orig)
+        if bold:
+            focus_parts.append(bold)
+    focus_text = ""
+    if focus_parts:
+        items = [f"（{i+1}）{p}" for i, p in enumerate(focus_parts)]
+        focus_text = "\n".join(items)
+    sections.append(f"【重点关注】\n{focus_text}")
+
+    return f"{issuer_name}\n\n" + "\n\n".join(sections) + "\n"
+
+
+# ============================================================
+# 调度入口
+# ============================================================
+
+def format_report(detail: dict) -> str:
+    """根据 issuerType 调用对应模板，返回完整 Markdown 字符串。"""
+    issuer_type = detail.get("issuerType")
+
+    if issuer_type == 1001:
+        return _format_industry(detail)
+    elif issuer_type == 1002:
+        return _format_chengtou(detail)
+    elif issuer_type == 1003:
+        return _format_finance(detail)
+    else:
+        raise ValueError(f"未知的主体类型 issuerType={issuer_type}")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="将 ratingdog JSON 格式化为衡泰评级报告 Markdown"
+    )
+    parser.add_argument(
+        "--json-file", required=True,
+        help="ratingdog 原始 JSON 文件路径（.ratingdog_raw.json）"
+    )
+    args = parser.parse_args()
+
+    json_path = args.json_file
+    if not os.path.exists(json_path):
+        print(f"错误: JSON 文件不存在: {json_path}", file=sys.stderr)
+        sys.exit(1)
+
+    with open(json_path, "r", encoding="utf-8") as f:
+        detail = json.load(f)
+
+    analysis = detail.get("_selectedAnalysis")
+    if not analysis or not analysis.get("creditAnalysis"):
+        issuer_name = detail.get("issuerName", "未知")
+        print(f"错误: {issuer_name} 暂无信用分析数据", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        md_content = format_report(detail)
+    except ValueError as e:
+        print(f"错误: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    output_dir = os.path.dirname(os.path.abspath(json_path))
+    issuer_name = detail.get("issuerName", "未知")
+    public_date = analysis.get("publicDate", "未知日期")
+    md_filename = f"{issuer_name}-衡泰评级报告_{public_date}.md"
+    md_path = os.path.join(output_dir, md_filename)
+
+    with open(md_path, "w", encoding="utf-8") as f:
+        f.write(md_content)
+
+    issuer_type = detail.get("issuerType")
+    issuer_type_name = detail.get("issuerTypeName", "未知")
+    print(f"公司名: {issuer_name}")
+    print(f"主体类型: {issuer_type_name} (issuerType={issuer_type})")
+    print(f"更新日期: {public_date}")
+    print(f"MD文件: {md_path}")
+
+
+if __name__ == "__main__":
+    main()
