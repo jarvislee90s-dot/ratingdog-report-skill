@@ -20,9 +20,34 @@ description: |
 
 ## 工作流程
 
+### Step 0: 年报筛选（可选，按需触发）
+
+仅在用户指定了年报年份或时间范围时执行：
+
+```bash
+python "C:/Users/bunny/.agents/skills/ratingdog-report/check_report_year.py" --company "{公司名}" --year 2024
+```
+
+或从已有 JSON 检查：
+```bash
+python "C:/Users/bunny/.agents/skills/ratingdog-report/check_report_year.py" --json-file "{输出目录}/.ratingdog_raw.json"
+```
+
+脚本列出可用的 financialYear 和 publicDate：
+- 若指定 `--year`：只显示该年份数据，无匹配时退出码非零
+- 若指定 `--after YYYY-MM-DD`：只显示此日期之后更新的报告
+- 若指定 `--before YYYY-MM-DD`：只显示此日期之前更新的报告
+- 无筛选参数：列出所有可用年份
+
+若无符合条件的数据，agent 提示用户并终止流程（不下载、不整理）。
+
 ### Step 1: 下载数据（脚本）
 
 ```bash
+# 默认在当前目录下创建公司名文件夹
+python "C:/Users/bunny/.agents/skills/ratingdog-report/fetch_ratingdog.py" --company "{公司名}"
+
+# 或指定输出目录
 python "C:/Users/bunny/.agents/skills/ratingdog-report/fetch_ratingdog.py" --company "{公司名}" --output-dir "{输出目录}"
 ```
 
@@ -54,6 +79,7 @@ python "C:/Users/bunny/.agents/skills/ratingdog-report/format_report.py" --json-
 - 登录失败：提示检查 `.env` 凭据
 - 搜索无结果：提示检查公司名
 - `creditAnalyses` 为空：提示"该公司暂无信用分析数据"
+- `check_report_year.py` 无匹配：提示"指定年份/时间范围内无可用年报数据"
 
 ## Agent 精修（按需触发）
 
