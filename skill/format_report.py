@@ -38,8 +38,10 @@ def _unify_numbering(text: str) -> str:
     text = re.sub(r'\(\s*（(\d+)）', r'（\1）', text)
     # 半角括号 (1)(2) → （1）（2）
     text = re.sub(r'\((\d+)\)', r'（\1）', text)
-    # 数字+半角括号 1）2） → （1）（2）
-    text = re.sub(r'(\d+)）', r'（\1）', text)
+    # 数字+全角括号 1）2） → （1）（2），但跳过已有前导（的
+    text = re.sub(r'(?<!（)(\d+)）', r'（\1）', text)
+    # 收尾：清理可能残留的双（（→（
+    text = re.sub(r'（（(\d+)）', r'（\1）', text)
     return text
 
 
