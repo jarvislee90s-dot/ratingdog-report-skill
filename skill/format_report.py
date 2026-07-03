@@ -208,20 +208,40 @@ def _format_chengtou(detail: dict) -> str:
 
     # 4. 重点关注 — 从原始 JSON 匹配加粗文本
     focus_parts = []
-    jy_original = original_ca[:original_ca.find("财务")] if "财务" in original_ca else original_ca
-    last_jy = jy_original[-300:] if len(jy_original) > 300 else jy_original
-    bold_jy = _extract_bold_from_original(last_jy)
+    cw_split_match = _RE_SPLIT_CW.search(original_ca)
+    after_cw_orig = ""
+    jy_original = original_ca[:cw_split_match.start()] if cw_split_match else original_ca
+    jy_sentences = re.split(r'[。]', jy_original)
+    last_jy_sentences = jy_sentences[-3:] if len(jy_sentences) > 3 else jy_sentences
+    last_jy_text = "。".join(last_jy_sentences)
+    bold_jy = _extract_bold_from_original(last_jy_text)
     if bold_jy:
         focus_parts.append(f"（1）{bold_jy}")
 
-    cw_split_idx = original_ca.find("财务")
-    if cw_split_idx >= 0:
-        after_cw_orig = original_ca[cw_split_idx:]
-        last_cw = after_cw_orig[-300:] if len(after_cw_orig) > 300 else after_cw_orig
-        bold_cw = _extract_bold_from_original(last_cw)
+    if cw_split_match:
+        after_cw_orig = original_ca[cw_split_match.start():]
+        cw_sentences = re.split(r'[。]', after_cw_orig)
+        last_cw_sentences = cw_sentences[-3:] if len(cw_sentences) > 3 else cw_sentences
+        last_cw_text = "。".join(last_cw_sentences)
+        bold_cw = _extract_bold_from_original(last_cw_text)
         if bold_cw:
             idx = len(focus_parts) + 1
             focus_parts.append(f"（{idx}）{bold_cw}")
+
+    # Fallback: search for "整体上..." / "总体上..." pattern if no bold found
+    if not focus_parts:
+        for label, text_src, start_idx in [("经营", jy_original, 1), ("财务", after_cw_orig if cw_split_match else "", 2)]:
+            if not text_src:
+                continue
+            # Get last sentence
+            sentences = re.split(r'[。]', text_src)
+            last_sentences = [s.strip() for s in sentences[-3:] if s.strip()]
+            for s in last_sentences:
+                m = re.search(r'(?:整体上|总体上)(.{0,100})', s)
+                if m:
+                    idx = len(focus_parts) + 1
+                    focus_parts.append(f"（{idx}）{m.group(0)}")
+                    break
 
     focus_text = "\n".join(focus_parts) if focus_parts else ""
 
@@ -232,8 +252,7 @@ def _format_chengtou(detail: dict) -> str:
         f"【财务情况】\n{cw_text}",
         f"【总结】\n{summary_text}",
     ]
-    if focus_text:
-        sections.append(f"【重点关注】\n{focus_text}")
+    sections.append(f"【重点关注】\n{focus_text if focus_text else '（待补充）'}")
 
     return f"{issuer_name}\n\n" + "\n\n".join(sections) + "\n"
 
