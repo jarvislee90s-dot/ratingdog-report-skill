@@ -30,6 +30,12 @@ def _unify_numbering(text: str) -> str:
     """统一编号格式：1）2）/(1)(2)/（1）（2）→ （1）（2）"""
     if not text:
         return ""
+    # 预处理1: 清除行末孤立全角左括号 （\n → ""
+    text = re.sub(r'（\s*\n\s*', '', text)
+    # 预处理2: (1）混合括号 → （1）
+    text = re.sub(r'\((\d+)）', r'（\1）', text)
+    # 预处理3: 清除残留孤立半角左括号后跟全角编号
+    text = re.sub(r'\(\s*（(\d+)）', r'（\1）', text)
     # 半角括号 (1)(2) → （1）（2）
     text = re.sub(r'\((\d+)\)', r'（\1）', text)
     # 数字+半角括号 1）2） → （1）（2）
@@ -193,9 +199,10 @@ def _format_chengtou(detail: dict) -> str:
         after_cw = after_bg[cw_match.start():]
         after_cw = _RE_SPLIT_CW.sub("", after_cw, count=1)
 
-        # 找财务→总结分割点
-        summary_match = _RE_SPLIT_SUMMARY.search(after_cw)
-        if summary_match:
+        # 找财务→总结分割点（取最后一个 #整体看 块）
+        summary_matches = list(_RE_SPLIT_SUMMARY.finditer(after_cw))
+        if summary_matches:
+            summary_match = summary_matches[-1]
             cw_text = after_cw[:summary_match.start()]
             summary_text = after_cw[summary_match.start():]
             summary_text = _RE_SPLIT_SUMMARY.sub("", summary_text, count=1)
@@ -213,6 +220,11 @@ def _format_chengtou(detail: dict) -> str:
     cw_text = _add_newlines_before_numbers(cw_text)
 
     summary_text = _remove_hash(summary_text)
+
+    # Fallback: 如果总结为空，从原始 creditAnalysis 尾部取最后 200 字
+    if not summary_text.strip():
+        summary_text = original_ca[-200:].strip() if len(original_ca) > 200 else original_ca.strip()
+        summary_text = _remove_hash(summary_text)
 
     # 4. 重点关注 — 从原始 JSON 匹配加粗文本
     focus_parts = []
@@ -330,18 +342,40 @@ def _format_finance(detail: dict) -> str:
 # 调度入口
 # ============================================================
 
-def format_report(detail: dict) -> str:
-    """根据 issuerType 调用对应模板，返回完整 Markdown 字符串。"""
-    issuer_type = detail.get("issuerType")
+def _detect_template(detail: dict) -> str:
+    """基于 basicTypes 组成判断模板类型，而非 issuerType。"""
+    basic_types = detail.get("_selectedAnalysis", {}).get("basicTypes", [])
+    type_ids = sorted([bt.get("basicType") for bt in basic_types])
 
-    if issuer_type == 1001:
+    if not type_ids:
+        return "chengtou"
+    elif type_ids == [1001, 1002, 1003, 1004, 1005]:
+        return "industry"
+    elif type_ids == [1003, 1004, 1006, 1007]:
+        return "finance"
+    else:
+        # 兜底：按 issuerType
+        it = detail.get("issuerType")
+        if it == 1001:
+            return "industry"
+        elif it == 1002:
+            return "chengtou"
+        elif it == 1003:
+            return "finance"
+        raise ValueError(f"无法识别模板: issuerType={it}, basicTypes={type_ids}")
+
+
+def format_report(detail: dict) -> str:
+    """根据 basicTypes 调用对应模板，返回完整 Markdown 字符串。"""
+    template = _detect_template(detail)
+    if template == "industry":
         return _format_industry(detail)
-    elif issuer_type == 1002:
+    elif template == "chengtou":
         return _format_chengtou(detail)
-    elif issuer_type == 1003:
+    elif template == "finance":
         return _format_finance(detail)
     else:
-        raise ValueError(f"未知的主体类型 issuerType={issuer_type}")
+        raise ValueError(f"未知的模板类型 template={template}")
 
 
 def main():
