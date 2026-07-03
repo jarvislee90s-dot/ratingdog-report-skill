@@ -21,7 +21,7 @@
 ┌─────────────────────────┐
 │  format_report.py         │  Step 2: 格式化输出 MD
 │  - 读取 JSON              │
-│  - 按 issuerType 选模板    │
+│  - 按 basicTypes 选模板    │
 │  - 正则格式化（去#、编号、换行）│
 │  - 输出 .md 文件           │
 │  - 保留 .ratingdog_raw.json │
@@ -42,6 +42,7 @@ ratingdog-report-skill/
 ├── skill/
 │   ├── fetch_ratingdog.py        # Step 1: Python 数据获取脚本
 │   ├── format_report.py          # Step 2: Python 格式化输出脚本
+│   ├── check_report_year.py        # Step 0: 年报年份筛选脚本
 │   ├── SKILL.md                  # Agent 工作流清单
 │   └── reference/                # 参考案例
 │       ├── 厦门建发股份有限公司-衡泰评级报告_2025-05-16.md
@@ -56,7 +57,7 @@ ratingdog-report-skill/
             └── 2026-07-02-ratingdog-scraper-skill.md
 ```
 
-**注意**：实际运行时的产出文件（`.ratingdog_raw.json` 临时文件和最终的 `.md` 报告）都生成在**用户指定的输出目录**下，不会写入 skill 目录或本项目仓库。
+**注意**：实际运行时的产出文件默认生成在 `./{公司名}/` 下，或通过 `--output-dir` 指定，不会写入 skill 目录或本项目仓库。
 
 ## 安装
 
@@ -69,6 +70,7 @@ C:/Users/bunny/.agents/skills/ratingdog-report/
 ├── SKILL.md
 ├── fetch_ratingdog.py
 ├── format_report.py
+├── check_report_year.py
 ├── .env
 └── reference/
     ├── 厦门建发股份有限公司-衡泰评级报告_2025-05-16.md
@@ -108,36 +110,44 @@ pip install requests
 
 ## 使用
 
-### 命令行
-
-**Step 1：下载原始 JSON**
+### Step 0：年报筛选（可选）
 
 ```bash
-python skill/fetch_ratingdog.py --company "广州洁特生物过滤股份有限公司" --output-dir "输出目录"
+python skill/check_report_year.py --company "公司名" --year 2024
+```
+
+参数：
+- `--company`（必填，与 `--json-file` 二选一）：公司名称
+- `--json-file`（必填，与 `--company` 二选一）：已有 JSON 文件路径
+- `--year`（可选）：筛选指定 financialYear
+- `--after`（可选）：筛选 publicDate >= 此日期 (YYYY-MM-DD)
+- `--before`（可选）：筛选 publicDate <= 此日期 (YYYY-MM-DD)
+
+### Step 1：下载原始 JSON
+
+```bash
+# 默认在当前目录下创建公司名文件夹
+python skill/fetch_ratingdog.py --company "公司名"
+
+# 或指定输出目录
+python skill/fetch_ratingdog.py --company "公司名" --output-dir "输出目录"
 ```
 
 参数：
 - `--company`（必填）：公司名称
-- `--output-dir`（必填）：输出目录（.ratingdog_raw.json 和最终 .md 都生成在这里）
+- `--output-dir`（可选，默认 `./{公司名}/`）：输出目录
 - `--year`（可选）：指定年报年份，默认最新
 - `--token`（可选）：直接传入 Bearer token，跳过登录
 
-脚本会按以下顺序查找 `.env`：
-1. 输出目录的上级目录
-2. 当前工作目录
-3. 脚本所在目录
-
-**Step 2：格式化输出 MD**
+### Step 2：格式化输出 MD
 
 ```bash
-python skill/format_report.py --input "输出目录/.ratingdog_raw.json" --output-dir "输出目录"
+python skill/format_report.py --json-file "输出目录/.ratingdog_raw.json"
 ```
 
 参数：
-- `--input`（必填）：Step 1 产出的 `.ratingdog_raw.json` 文件路径
-- `--output-dir`（必填）：输出目录（.md 报告生成在这里）
-- `--company`（可选）：公司名，默认从 JSON 中提取
-- `--date`（可选）：报告日期，默认当天
+- `--json-file`（必填）：Step 1 产出的 `.ratingdog_raw.json` 文件路径
+- `--output-dir`（可选，默认 JSON 同目录）：MD 输出目录
 
 该脚本会保留 `.ratingdog_raw.json`，供后续 agent 精修使用。
 
