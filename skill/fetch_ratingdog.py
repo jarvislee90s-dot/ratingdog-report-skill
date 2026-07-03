@@ -2,7 +2,7 @@
 """fetch_ratingdog.py - 从 ratingdog.cn 获取公司信用分析 JSON 数据
 
 用法:
-    python fetch_ratingdog.py --company "公司名" --output-dir "输出目录" [--year 2025] [--token "Bearer xxx"]
+    python fetch_ratingdog.py --company "公司名" [--output-dir "输出目录"] [--year 2025] [--token "Bearer xxx"]
 
 认证方式（按优先级）:
     1. --token 参数: 直接传入 Bearer token（从浏览器 cookie 获取）
@@ -10,7 +10,7 @@
     3. .env 中的 RATINGDOG_PHONE + RATINGDOG_PASSWORD: 账号密码登录
 
 输出:
-    - 原始 JSON 保存到 {output-dir}/.ratingdog_raw.json
+    - 原始 JSON 保存到 {output-dir}/.ratingdog_raw.json（默认当前目录下以公司名命名的文件夹）
     - stdout 打印关键信息（公司名、主体类型、更新日期、JSON文件路径）
 """
 
@@ -176,7 +176,7 @@ def select_credit_analysis(detail, year=None):
 def main():
     parser = argparse.ArgumentParser(description="从 ratingdog.cn 获取公司信用分析 JSON")
     parser.add_argument("--company", required=True, help="公司名称")
-    parser.add_argument("--output-dir", required=True, help="输出目录（JSON临时文件存放于此）")
+    parser.add_argument("--output-dir", default=None, help="输出目录（可选，默认在当前目录创建公司名文件夹）")
     parser.add_argument("--year", type=int, default=None, help="指定年报年份（可选，默认最新）")
     parser.add_argument("--token", default=None, help="直接传入 Bearer token（从浏览器 cookie 获取）")
     args = parser.parse_args()
@@ -192,10 +192,11 @@ def main():
         # 从 .env 文件读取（查找顺序：输出目录上级→当前工作目录→脚本所在目录）
         script_dir = os.path.dirname(os.path.abspath(__file__))
         env_candidates = [
-            os.path.join(os.path.dirname(args.output_dir.rstrip("/\\")), ".env"),
             os.path.join(os.getcwd(), ".env"),
             os.path.join(script_dir, ".env"),
         ]
+        if args.output_dir:
+            env_candidates.insert(0, os.path.join(os.path.dirname(args.output_dir.rstrip("/\\")), ".env"))
         env_path = None
         for candidate in env_candidates:
             if os.path.exists(candidate):
@@ -203,9 +204,10 @@ def main():
                 break
         if not env_path:
             print("错误: 未找到 .env 文件。请在以下任一位置放置 .env（含 RATINGDOG_TOKEN 或 RATINGDOG_PHONE+RATINGDOG_PASSWORD）：", file=sys.stderr)
-            print(f"  1. 输出目录的上级目录", file=sys.stderr)
-            print(f"  2. 当前工作目录: {os.getcwd()}", file=sys.stderr)
-            print(f"  3. 脚本所在目录: {script_dir}", file=sys.stderr)
+            if args.output_dir:
+                print(f"  1. 输出目录的上级目录: {os.path.dirname(args.output_dir.rstrip('/\\\\'))}", file=sys.stderr)
+            print(f"  {'1' if not args.output_dir else '2'}. 当前工作目录: {os.getcwd()}", file=sys.stderr)
+            print(f"  {'2' if not args.output_dir else '3'}. 脚本所在目录: {script_dir}", file=sys.stderr)
             sys.exit(1)
 
         creds = load_env(env_path)
@@ -226,8 +228,17 @@ def main():
     # 2. 搜索公司
     issuer_id, issuer_label = search_issuer(token, args.company)
 
+    # 3. 确定输出目录（先记下 --output-dir 参数，若无则等拿到 issuer_name 后再设默认值）
+    if args.output_dir:
+        output_dir = args.output_dir
+    else:
+        output_dir = None  # 稍后根据 issuer_name 设置
+
     # 4. 获取详情
     detail = get_issuer_detail(token, issuer_id)
+    issuer_name = detail.get("issuerName", issuer_label)
+    if output_dir is None:
+        output_dir = os.path.join(os.getcwd(), issuer_name)
 
     # 5. 选取信用分析
     analysis = select_credit_analysis(detail, args.year)
@@ -249,7 +260,6 @@ def main():
     }
 
     # 7. 保存 JSON
-    output_dir = args.output_dir
     os.makedirs(output_dir, exist_ok=True)
     json_path = os.path.join(output_dir, ".ratingdog_raw.json")
     with open(json_path, "w", encoding="utf-8") as f:

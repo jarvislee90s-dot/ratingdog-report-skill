@@ -2,10 +2,11 @@
 """format_report.py - 将 ratingdog JSON 格式化为衡泰评级报告 Markdown
 
 用法:
-    python format_report.py --json-file ".ratingdog_raw.json"
+    python format_report.py --json-file ".ratingdog_raw.json" [--output-dir "输出目录"]
 
 输出:
     - {公司名}-衡泰评级报告_{日期}.md  完整的标准化评级报告
+    - 默认输出到 JSON 文件同目录，可通过 --output-dir 指定
 """
 
 import re
@@ -388,6 +389,10 @@ def main():
         "--json-file", required=True,
         help="ratingdog 原始 JSON 文件路径（.ratingdog_raw.json）"
     )
+    parser.add_argument(
+        "--output-dir", default=None,
+        help="输出目录（可选，默认输出到 JSON 文件同目录）"
+    )
     args = parser.parse_args()
 
     json_path = args.json_file
@@ -418,7 +423,11 @@ def main():
         print(f"错误: {e}", file=sys.stderr)
         sys.exit(1)
 
-    output_dir = os.path.dirname(os.path.abspath(json_path))
+    if args.output_dir:
+        output_dir = args.output_dir
+        os.makedirs(output_dir, exist_ok=True)
+    else:
+        output_dir = os.path.dirname(os.path.abspath(json_path))
     issuer_name = detail.get("issuerName", "未知")
     public_date = analysis.get("publicDate", "未知日期")
     safe_name = _sanitize_filename(issuer_name)
