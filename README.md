@@ -9,7 +9,7 @@
     │
     ▼
 ┌─────────────────────────┐
-│  fetch_ratingdog.py      │  Python 脚本
+│  fetch_ratingdog.py      │  Step 1: 下载 JSON
 │  - 从 .env 读取凭据       │
 │  - 登录 API 获取 token    │
 │  - 搜索公司 → issuerId    │
@@ -19,12 +19,17 @@
             │
             ▼
 ┌─────────────────────────┐
-│  SKILL.md 工作流          │  Agent 重组
+│  format_report.py         │  Step 2: 格式化输出 MD
 │  - 读取 JSON              │
 │  - 按 issuerType 选模板    │
-│  - 板块顺序调整 + 编号分段  │
+│  - 正则格式化（去#、编号、换行）│
 │  - 输出 .md 文件           │
-└─────────────────────────┘
+│  - 保留 .ratingdog_raw.json │
+└───────────┬─────────────┘
+            │
+            ▼
+   {公司名}-衡泰评级报告_{日期}.md  ← 最终产物
+   .ratingdog_raw.json              ← 保留供 agent 精修
 ```
 
 ## 文件结构
@@ -35,7 +40,8 @@ ratingdog-report-skill/
 ├── .gitignore
 ├── .env.example                  # 凭据示例（复制为 .env 后使用）
 ├── skill/
-│   ├── fetch_ratingdog.py        # Python 数据获取脚本
+│   ├── fetch_ratingdog.py        # Step 1: Python 数据获取脚本
+│   ├── format_report.py          # Step 2: Python 格式化输出脚本
 │   ├── SKILL.md                  # Agent 工作流清单
 │   └── reference/                # 参考案例
 │       ├── 厦门建发股份有限公司-衡泰评级报告_2025-05-16.md
@@ -62,6 +68,7 @@ ratingdog-report-skill/
 C:/Users/bunny/.agents/skills/ratingdog-report/
 ├── SKILL.md
 ├── fetch_ratingdog.py
+├── format_report.py
 ├── .env
 └── reference/
     ├── 厦门建发股份有限公司-衡泰评级报告_2025-05-16.md
@@ -103,13 +110,15 @@ pip install requests
 
 ### 命令行
 
+**Step 1：下载原始 JSON**
+
 ```bash
 python skill/fetch_ratingdog.py --company "广州洁特生物过滤股份有限公司" --output-dir "输出目录"
 ```
 
 参数：
 - `--company`（必填）：公司名称
-- `--output-dir`（必填）：输出目录（临时 JSON 和最终 .md 都生成在这里）
+- `--output-dir`（必填）：输出目录（.ratingdog_raw.json 和最终 .md 都生成在这里）
 - `--year`（可选）：指定年报年份，默认最新
 - `--token`（可选）：直接传入 Bearer token，跳过登录
 
@@ -118,9 +127,23 @@ python skill/fetch_ratingdog.py --company "广州洁特生物过滤股份有限�
 2. 当前工作目录
 3. 脚本所在目录
 
+**Step 2：格式化输出 MD**
+
+```bash
+python skill/format_report.py --input "输出目录/.ratingdog_raw.json" --output-dir "输出目录"
+```
+
+参数：
+- `--input`（必填）：Step 1 产出的 `.ratingdog_raw.json` 文件路径
+- `--output-dir`（必填）：输出目录（.md 报告生成在这里）
+- `--company`（可选）：公司名，默认从 JSON 中提取
+- `--date`（可选）：报告日期，默认当天
+
+该脚本会保留 `.ratingdog_raw.json`，供后续 agent 精修使用。
+
 ### Agent Skill
 
-在 agent 中触发 `/ratingdog-report`，提供公司名和输出目录即可。
+在 agent 中触发 `/ratingdog-report`，提供公司名和输出目录，agent 会依次执行 Step 1 和 Step 2。
 
 ## 三种主体模板
 
@@ -146,6 +169,18 @@ python skill/fetch_ratingdog.py --company "广州洁特生物过滤股份有限�
 3. 获取 `accessToken`，用于后续搜索和详情 API
 
 如果密码变更，更新 `.env` 文件即可。
+
+## Agent 精修
+
+脚本产出的 MD 是自动格式化的结果（正则匹配，无 AI 判断）。
+
+当用户明确要求"agent整理语序""agent精修""agent重组"时，
+agent 读取 `.ratingdog_raw.json` 做深度处理：
+- 维度归类重排（生产→采购→销售→其他）
+- 语序调整、段落重组
+- 补充【重点关注】内容
+
+完成后清理 `.ratingdog_raw.json`。
 
 ## 参考案例
 
