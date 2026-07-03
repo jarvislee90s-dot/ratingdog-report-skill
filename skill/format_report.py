@@ -78,6 +78,14 @@ def _get_basic_type_content(basic_types: list, target_type: int) -> str:
     return ""
 
 
+def _sanitize_filename(name: str) -> str:
+    """Remove characters illegal in Windows filenames."""
+    illegal_chars = r'<>:"/\\|?*'
+    for c in illegal_chars:
+        name = name.replace(c, "")
+    return name.strip()
+
+
 # ============================================================
 # 城投专用正则（已通过 32 个样本验证）
 # ============================================================
@@ -352,7 +360,15 @@ def main():
         sys.exit(1)
 
     with open(json_path, "r", encoding="utf-8") as f:
-        detail = json.load(f)
+        try:
+            detail = json.load(f)
+        except json.JSONDecodeError as e:
+            print(f"错误: JSON 文件格式错误 - {e}", file=sys.stderr)
+            sys.exit(1)
+
+    if not isinstance(detail, dict):
+        print("错误: JSON 文件内容格式不正确（应为对象）", file=sys.stderr)
+        sys.exit(1)
 
     analysis = detail.get("_selectedAnalysis")
     if not analysis or not analysis.get("creditAnalysis"):
@@ -369,7 +385,9 @@ def main():
     output_dir = os.path.dirname(os.path.abspath(json_path))
     issuer_name = detail.get("issuerName", "未知")
     public_date = analysis.get("publicDate", "未知日期")
-    md_filename = f"{issuer_name}-衡泰评级报告_{public_date}.md"
+    safe_name = _sanitize_filename(issuer_name)
+    safe_date = _sanitize_filename(public_date)
+    md_filename = f"{safe_name}-衡泰评级报告_{safe_date}.md"
     md_path = os.path.join(output_dir, md_filename)
 
     with open(md_path, "w", encoding="utf-8") as f:
