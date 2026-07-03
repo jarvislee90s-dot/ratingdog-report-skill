@@ -102,7 +102,7 @@ def _sanitize_filename(name: str) -> str:
 # 经营→财务分割点
 _RE_SPLIT_CW = re.compile(r'(?:。|）|\n)#?\s*财务')
 # 财务→总结分割点
-_RE_SPLIT_SUMMARY = re.compile(r'(?:。|\n)#?\s*(?:整体来看|总的来看|总体来看|综合来看|综上)')
+_RE_SPLIT_SUMMARY = re.compile(r'(?:。|\n)#?\s*(?:整体来看|整体看|总的来看|总体来看|综合来看|综上)')
 # 股东背景关键词
 _RE_SHAREHOLDER = re.compile(
     r'(?:实控人|国资委|股东|控股|实际控制人|第一大股东)[^。]*[。]'
@@ -294,11 +294,23 @@ def _format_finance(detail: dict) -> str:
 
     sections = []
 
-    # 1. 公司治理 (basicType=1006)
+    # 1. 公司治理/股东背景
     content = _get_basic_type_content(basic_types, 1006)
+    if not content.strip():
+        # 兜底：用 basicType=1002（股东背景）
+        content = _get_basic_type_content(basic_types, 1002)
+        section_title = "【股东背景】"
+    else:
+        section_title = "【公司治理】"
     content = _remove_hash(content)
     content = _append_holder(content, holder)
-    sections.append(f"【公司治理】\n{content}")
+    sections.append(f"{section_title}\n{content}")
+
+    # 如果有 所处行业 (basicType=1001) 也输出
+    industry_content = _get_basic_type_content(basic_types, 1001)
+    if industry_content.strip():
+        industry_content = _remove_hash(industry_content)
+        sections.append(f"【所处行业】\n{industry_content}")
 
     # 2. 经营情况 (basicType=1003)
     content = _get_basic_type_content(basic_types, 1003)
