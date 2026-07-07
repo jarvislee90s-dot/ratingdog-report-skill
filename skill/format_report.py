@@ -79,6 +79,16 @@ def _append_holder(text: str, holder: str) -> str:
     return text + f"。第一大股东为{holder}"
 
 
+def _last_sentence(text: str) -> str:
+    """取文本中最后一个以句号结尾的完整句子（包含句号）。没有句号时取最后一段。"""
+    text = (text or "").strip()
+    sentences = re.findall(r"[^。]*。", text)
+    if sentences:
+        return sentences[-1].strip()
+    parts = [p.strip() for p in re.split(r"[\n]", text) if p.strip()]
+    return parts[-1] if parts else text
+
+
 def _get_basic_type_content(basic_types: list, target_type: int) -> str:
     """从 basicTypes 数组中按 basicType 编号提取 content。"""
     for bt in basic_types:
@@ -99,10 +109,10 @@ def _sanitize_filename(name: str) -> str:
 # 城投专用正则（已通过 32 个样本验证）
 # ============================================================
 
-# 经营→财务分割点
-_RE_SPLIT_CW = re.compile(r'(?:。|）|\n)#?\s*财务')
-# 财务→总结分割点
-_RE_SPLIT_SUMMARY = re.compile(r'(?:。|\n)#?\s*(?:整体来看|整体看|总的来看|总体来看|综合来看|综上)')
+# 经营→财务分割点（匹配到"财务"前面的位置，不包含"财务"二字）
+_RE_SPLIT_CW = re.compile(r'(?:。|）|\n)#?\s*(?=财务)')
+# 财务→总结分割点（匹配到"整体看"等关键词前面的位置，不包含关键词）
+_RE_SPLIT_SUMMARY = re.compile(r'(?:。|\n)#?\s*(?=(?:整体来看|整体看|总的来看|总体来看|综合来看|综上))')
 # 股东背景关键词
 _RE_SHAREHOLDER = re.compile(
     r'(?:实控人|国资委|股东|控股|实际控制人|第一大股东)[^。]*[。]'
@@ -176,20 +186,14 @@ def _format_chengtou(detail: dict) -> str:
     # 原始文本（用于加粗匹配）
     original_ca = credit_analysis
 
-    # 1. 股东背景
-    bg_parts = _RE_SHAREHOLDER.findall(credit_analysis)
-    bg_text = "".join(bg_parts) if bg_parts else ""
-    bg_text = _remove_hash(bg_text)
-    bg_text = _append_holder(bg_text, holder)
+    # 1. 股东背景：直接使用 JSON 中的 holder 字段
+    bg_text = f"第一大股东为{holder}。" if holder else ""
 
     # 2. 区域环境
     regional = detail.get("ctExtendInfo", {}).get("regionalAnalysis", {}).get("regionalAnalysis", "")
 
-    # 3. 经营情况 — creditAnalysis 中去掉股东背景后、财务分割点之前
+    # 3. 经营情况 — creditAnalysis 中财务分割点之前
     after_bg = credit_analysis
-    if bg_parts:
-        for part in bg_parts:
-            after_bg = after_bg.replace(part, "", 1)
 
     jy_text = ""
     cw_text = ""
@@ -198,17 +202,18 @@ def _format_chengtou(detail: dict) -> str:
     # 找经营→财务分割点
     cw_match = _RE_SPLIT_CW.search(after_bg)
     if cw_match:
-        jy_text = after_bg[:cw_match.start()]
-        after_cw = after_bg[cw_match.start():]
-        after_cw = _RE_SPLIT_CW.sub("", after_cw, count=1)
+        # 保留分割点前的句号/右括号/换行在经营段落，避免最后一句丢标点
+        split_pos = cw_match.start() + 1
+        jy_text = after_bg[:split_pos]
+        after_cw = after_bg[split_pos:]
 
-        # 找财务→总结分割点（取最后一个 #整体看 块）
+        # 找财务→总结分割点（取最后一个总结关键词）
         summary_matches = list(_RE_SPLIT_SUMMARY.finditer(after_cw))
         if summary_matches:
             summary_match = summary_matches[-1]
-            cw_text = after_cw[:summary_match.start()]
-            summary_text = after_cw[summary_match.start():]
-            summary_text = _RE_SPLIT_SUMMARY.sub("", summary_text, count=1)
+            split_pos = summary_match.start() + 1
+            cw_text = after_cw[:split_pos]
+            summary_text = after_cw[split_pos:]
         else:
             cw_text = after_cw
     else:
@@ -216,18 +221,32 @@ def _format_chengtou(detail: dict) -> str:
 
     jy_text = _remove_hash(jy_text)
     jy_text = _unify_numbering(jy_text)
-    jy_text = _add_newlines_before_numbers(jy_text)
+    jy_text = _add_newlines_before_numbers(jy_text).rstrip()
 
     cw_text = _remove_hash(cw_text)
     cw_text = _unify_numbering(cw_text)
-    cw_text = _add_newlines_before_numbers(cw_text)
+    cw_text = _add_newlines_before_numbers(cw_text).rstrip()
 
     summary_text = _remove_hash(summary_text)
 
-    # Fallback: 如果总结为空，从原始 creditAnalysis 尾部取最后 200 字
+    # 清理段落开头的孤立句号/换行
+    def _strip_leading_punct(text):
+        if not text:
+            return text
+        return re.sub(r'^[\s。]+', '', text)
+
+    cw_text = _strip_leading_punct(cw_text)
+    summary_text = _strip_leading_punct(summary_text)
+
+    # Fallback: 无总结关键词时，取经营段落最后一句 + 财务段落最后一句
     if not summary_text.strip():
-        summary_text = original_ca[-200:].strip() if len(original_ca) > 200 else original_ca.strip()
-        summary_text = _remove_hash(summary_text)
+        last_jy = _last_sentence(jy_text)
+        last_cw = _last_sentence(cw_text)
+        parts = [re.sub(r"。+$", "", p) for p in (last_jy, last_cw) if p.strip()]
+        summary_text = "。".join(parts)
+        if summary_text and not summary_text.endswith("。"):
+            summary_text += "。"
+        summary_text = _strip_leading_punct(summary_text)
 
     # 4. 重点关注 — 从原始 JSON 匹配加粗文本
     focus_parts = []
