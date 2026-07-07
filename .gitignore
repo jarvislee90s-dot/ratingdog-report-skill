@@ -10,3 +10,16 @@ __pycache__/
 test_*/
 output_*/
 test_verify/
+
+# 运行时日志/临时报告
+*_output.txt
+*_stderr.txt
+*_stdout.txt
+run_log.txt
+summary.txt
+template_summary.md
+
+# 自动生成的公司输出目录（默认 ./公司名/）
+/*/
+!/skill/
+!/docs/
